@@ -1,0 +1,86 @@
+name: Build Super Mario APK
+
+on:
+ workflow_dispatch:
+ push:
+  branches:
+  - main
+
+permissions:
+ contents: read
+
+jobs:
+ build:
+  name: Build Android APK
+  runs-on: ubuntu-latest
+  timeout-minutes: 60
+
+  steps:
+  - name: Checkout Repository
+    uses: actions/checkout@v4
+
+  - name: Setup Java
+    uses: actions/setup-java@v4
+    with:
+      distribution: temurin
+      java-version: '17'
+
+  - name: Setup Android SDK
+    uses: android-actions/setup-android@v3
+
+  - name: Install Required SDK
+    shell: bash
+    run: |
+      sdkmanager --install \
+        "platform-tools" \
+        "platforms;android-36" \
+        "build-tools;36.0.0"
+
+  - name: Accept SDK Licenses
+    shell: bash
+    run: |
+      yes | sdkmanager --licenses || true
+
+  - name: Create Debug Keystore
+    shell: bash
+    run: |
+      if [ ! -f debug.keystore ]; then
+        keytool -genkeypair -v -noprompt \
+          -keystore debug.keystore \
+          -storepass android \
+          -alias androiddebugkey \
+          -keypass android \
+          -dname "CN=Android Debug,O=Android,C=US" \
+          -keyalg RSA \
+          -keysize 2048 \
+          -validity 10000
+      fi
+
+  - name: Prepare Gradle
+    run: chmod +x ./gradlew
+
+  - name: Build Debug APK
+    run: |
+      ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
+  - name: Verify APK
+    shell: bash
+    run: |
+      APK=$(find app/build/outputs/apk/debug \
+        -name "*.apk" -print -quit)
+
+      if [ -z "$APK" ]; then
+        echo "APK NOT FOUND!"
+        exit 1
+      fi
+
+      echo "BUILD SUCCESSFUL!"
+      ls -lh "$APK"
+
+  - name: Upload APK
+    uses: actions/upload-artifact@v4
+    with:
+      name: Super-Mario-APK
+      path: app/build/outputs/apk/debug/*.apk
+      if-no-files-found: error
+      retention-days: 14
