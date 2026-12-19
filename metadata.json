@@ -1,0 +1,6 @@
+{
+  "name": "Super Adventure Run",
+  "description": "A native 2.5D cartoon auto-running platformer across 5 worlds and 100 levels with bosses, 15 skins, 30+ achievements, offline audio, AdMob test ads, and an optional AI Companion Hub.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">Super Adventure Run</string>
+    <string name="app_subtitle">The Lost Kingdom</string>
+    <string name="play_button">PLAY</string>
+    <string name="shop_button">Shop</string>
+    <string name="characters_button">Heroes</string>
+    <string name="achievements_button">Trophies</string>
+    <string name="stats_button">Stats</string>
+    <string name="settings_button">Settings</string>
+    <string name="ai_hub_button">AI Hub</string>
+    <string name="daily_reward_label">Daily Gift</string>
+    <string name="revive_button">REVIVE</string>
+    <string name="try_again_button">TRY AGAIN</string>
+    <string name="main_menu_button">MAIN MENU</string>
+    <string name="next_level_button">NEXT LEVEL</string>
+    <string name="resume_button">RESUME</string>
+    <string name="restart_button">RESTART</string>
+    <string name="watch_video_coins">WATCH VIDEO (+150)</string>
+    <string name="watch_video_treasure">BONUS CHEST (+100)</string>
+    <string name="ad_unavailable_message">Video ad is unavailable right now. Please try again in a moment.</string>
+    <string name="ad_offline_message">You are offline. Gameplay and saved progress continue normally.</string>
+    <string name="ai_offline_notice">Connect online to chat with the AI Companion Hub. Core gameplay is 100% offline.</string>
+    <string name="mic_permission_rationale">Microphone access lets you talk live with the Adventure Voice Coach.</string>
+</resources>
