@@ -45,16 +45,23 @@ class SuperAdventureRunTest {
     }
 
     @Test
-    fun adConfigUsesProductionAdMobIds() {
-        assertFalse(AdConfig.TEST_MODE)
-        assertEquals("ca-app-pub-9868489587964333~2729107559", AdConfig.APP_ID)
-        assertEquals("ca-app-pub-9868489587964333/3339802448", AdConfig.bannerAdUnitId)
-        assertEquals("ca-app-pub-9868489587964333/6153347243", AdConfig.interstitialAdUnitId)
-        assertEquals("ca-app-pub-9868489587964333/2026720775", AdConfig.rewardedAdUnitId)
-        assertFalse(AdConfig.APP_ID.contains("3940256099942544"))
-        assertFalse(AdConfig.bannerAdUnitId.contains("3940256099942544"))
-        assertFalse(AdConfig.interstitialAdUnitId.contains("3940256099942544"))
-        assertFalse(AdConfig.rewardedAdUnitId.contains("3940256099942544"))
+    fun adConfigMatchesActiveBuildVariant() {
+        assertEquals(BuildConfig.DEBUG, AdConfig.TEST_MODE)
+        assertEquals(BuildConfig.ADMOB_APP_ID, AdConfig.APP_ID)
+        assertEquals(BuildConfig.ADMOB_BANNER_ID, AdConfig.bannerAdUnitId)
+        assertEquals(BuildConfig.ADMOB_INTERSTITIAL_ID, AdConfig.interstitialAdUnitId)
+        assertEquals(BuildConfig.ADMOB_REWARDED_ID, AdConfig.rewardedAdUnitId)
+        if (BuildConfig.DEBUG) {
+            assertEquals("ca-app-pub-3940256099942544~3347511713", AdConfig.APP_ID)
+            assertEquals("ca-app-pub-3940256099942544/9214589741", AdConfig.bannerAdUnitId)
+            assertEquals("ca-app-pub-3940256099942544/1033173712", AdConfig.interstitialAdUnitId)
+            assertEquals("ca-app-pub-3940256099942544/5224354917", AdConfig.rewardedAdUnitId)
+        } else {
+            assertEquals("ca-app-pub-9868489587964333~2729107559", AdConfig.APP_ID)
+            assertEquals("ca-app-pub-9868489587964333/3339802448", AdConfig.bannerAdUnitId)
+            assertEquals("ca-app-pub-9868489587964333/6153347243", AdConfig.interstitialAdUnitId)
+            assertEquals("ca-app-pub-9868489587964333/2026720775", AdConfig.rewardedAdUnitId)
+        }
     }
 
     @Test

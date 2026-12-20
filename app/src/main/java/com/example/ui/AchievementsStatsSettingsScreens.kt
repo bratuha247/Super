@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.example.ads.AdConfig
 import com.example.data.AchievementCatalog
 import com.example.data.AchievementCategory
 import com.example.settings.GameSettings
@@ -348,7 +349,11 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Ads & Privacy\nConsent: $consentStatusLabel",
+                        text = if (AdConfig.TEST_MODE) {
+                            "AdMob Test Mode (Debug)\nConsent: $consentStatusLabel"
+                        } else {
+                            "Ads & Privacy\nConsent: $consentStatusLabel"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = SoftWhite.copy(alpha = 0.78f),
                     )

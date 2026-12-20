@@ -45,11 +45,23 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      manifestPlaceholders["admobAppId"] = "ca-app-pub-9868489587964333~2729107559"
+      buildConfigField("boolean", "ADMOB_TEST_MODE", "false")
+      buildConfigField("String", "ADMOB_APP_ID", "\"ca-app-pub-9868489587964333~2729107559\"")
+      buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-9868489587964333/3339802448\"")
+      buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"ca-app-pub-9868489587964333/6153347243\"")
+      buildConfigField("String", "ADMOB_REWARDED_ID", "\"ca-app-pub-9868489587964333/2026720775\"")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
+      buildConfigField("boolean", "ADMOB_TEST_MODE", "true")
+      buildConfigField("String", "ADMOB_APP_ID", "\"ca-app-pub-3940256099942544~3347511713\"")
+      buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/9214589741\"")
+      buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"ca-app-pub-3940256099942544/1033173712\"")
+      buildConfigField("String", "ADMOB_REWARDED_ID", "\"ca-app-pub-3940256099942544/5224354917\"")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")

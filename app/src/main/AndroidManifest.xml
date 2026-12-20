@@ -17,10 +17,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MyApplication">
 
-        <!-- Production Google Mobile Ads Application ID -->
+        <!-- Google Mobile Ads Application ID (test in debug, production in release) -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-9868489587964333~2729107559" />
+            android:value="${admobAppId}" />
 
         <activity
             android:name=".MainActivity"
