@@ -18,9 +18,11 @@ import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ads.AdManager
+import com.example.ads.ConsentManager
 import com.example.ai.AiHubViewModel
 import com.example.ai.configureAppCheck
 import com.example.audio.AudioManager
@@ -44,6 +46,7 @@ import com.example.ui.AppScreen
 import com.example.ui.CharacterSelectionScreen
 import com.example.ui.GameplayScreen
 import com.example.ui.LevelSelectionScreen
+import com.example.ui.LocalAdsAllowed
 import com.example.ui.MainMenuScreen
 import com.example.ui.SettingsScreen
 import com.example.ui.ShopScreen
@@ -56,6 +59,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var audioManager: AudioManager
+    private lateinit var consentManager: ConsentManager
     private lateinit var adManager: AdManager
     private lateinit var saveManager: SaveManager
     private lateinit var settingsManager: SettingsManager
@@ -76,7 +80,14 @@ class MainActivity : ComponentActivity() {
         saveManager = SaveManager(db)
         settingsManager = SettingsManager(this)
         audioManager = AudioManager(this)
-        adManager = AdManager(this).also { it.initialize() }
+        consentManager = ConsentManager(this)
+        adManager = AdManager(this)
+        if (consentManager.canRequestAds.value) {
+            adManager.setAdsAllowed(true)
+        }
+        consentManager.gatherConsent(this) { canRequest ->
+            adManager.setAdsAllowed(canRequest)
+        }
 
         val mainScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
         mainScope.launch {
@@ -129,12 +140,16 @@ class MainActivity : ComponentActivity() {
                     val skins by saveManager.skins.collectAsStateWithLifecycle(initialValue = emptyList())
                     val achievements by saveManager.achievements.collectAsStateWithLifecycle(initialValue = emptyList())
                     val settings by settingsManager.settings.collectAsStateWithLifecycle(initialValue = GameSettings())
+                    val canRequestAds by consentManager.canRequestAds.collectAsStateWithLifecycle()
+                    val privacyOptionsRequired by consentManager.privacyOptionsRequired.collectAsStateWithLifecycle()
+                    val consentStatusLabel by consentManager.consentStatusLabel.collectAsStateWithLifecycle()
                     val hud by gameEngine.hudState.collectAsStateWithLifecycle()
                     val aiViewModel: AiHubViewModel = viewModel()
 
                     var currentScreen by remember { mutableStateOf(AppScreen.SPLASH) }
                     var selectedWorldId by remember { mutableIntStateOf(1) }
                     var activeLevelId by remember { mutableIntStateOf(1) }
+                    var runSequence by remember { mutableIntStateOf(0) }
                     var shopFeedback by remember { mutableStateOf<String?>(null) }
                     var adFeedback by remember { mutableStateOf<String?>(null) }
                     var bonusTreasureClaimed by remember { mutableStateOf(false) }
@@ -175,12 +190,14 @@ class MainActivity : ComponentActivity() {
                     fun launchLevel(levelId: Int) {
                         audioManager.playSfx(SfxType.BUTTON)
                         activeLevelId = levelId
+                        runSequence += 1
                         bonusTreasureClaimed = false
                         adFeedback = null
                         gameEngine.startLevel(levelId, profile.selectedSkinId)
                         currentScreen = AppScreen.GAMEPLAY
                     }
 
+                    CompositionLocalProvider(LocalAdsAllowed provides canRequestAds) {
                     when (currentScreen) {
                         AppScreen.SPLASH -> SplashScreen(
                             onFinished = {
@@ -310,6 +327,7 @@ class MainActivity : ComponentActivity() {
                                 adFeedback = null
                                 adManager.showRewarded(
                                     activity = this@MainActivity,
+                                    rewardKey = "revive_${activeLevelId}_${runSequence}",
                                     onRewardEarned = {
                                         adFeedback = null
                                         gameEngine.reviveFromCheckpoint()
@@ -331,6 +349,7 @@ class MainActivity : ComponentActivity() {
                                 adFeedback = null
                                 adManager.showRewarded(
                                     activity = this@MainActivity,
+                                    rewardKey = "bonus_${activeLevelId}_${runSequence}",
                                     onRewardEarned = {
                                         bonusTreasureClaimed = true
                                         coroutineScope.launch {
@@ -340,6 +359,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     onUnavailable = { msg -> adFeedback = msg },
+                                    onClosedWithoutReward = { adFeedback = "Finish watching the video to claim +100 coins." },
                                 )
                             },
                             onMoveLeftChanged = { pressed -> gameEngine.setMoveLeft(pressed) },
@@ -370,6 +390,7 @@ class MainActivity : ComponentActivity() {
                             onWatchRewardedCoins = {
                                 adManager.showRewarded(
                                     activity = this@MainActivity,
+                                    rewardKey = null,
                                     onRewardEarned = {
                                         coroutineScope.launch {
                                             saveManager.grantRewardedCoins(150)
@@ -378,6 +399,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     onUnavailable = { msg -> shopFeedback = msg },
+                                    onClosedWithoutReward = { shopFeedback = "Finish watching the video to earn +150 coins." },
                                 )
                             },
                             onBack = {
@@ -436,6 +458,23 @@ class MainActivity : ComponentActivity() {
                         AppScreen.SETTINGS -> SettingsScreen(
                             coins = profile.coinBalance,
                             settings = settings,
+                            consentStatusLabel = consentStatusLabel,
+                            privacyOptionsRequired = privacyOptionsRequired,
+                            onOpenPrivacyOptions = {
+                                if (privacyOptionsRequired) {
+                                    consentManager.showPrivacyOptionsForm(this@MainActivity) { err ->
+                                        adManager.setAdsAllowed(consentManager.canRequestAds.value)
+                                        val msg = err ?: "Privacy preferences updated."
+                                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Consent status: $consentStatusLabel. Core gameplay works fully offline; internet is used only for optional ads & AI Hub.",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            },
                             onMusicToggle = { coroutineScope.launch { settingsManager.setMusicEnabled(it) } },
                             onSfxToggle = { coroutineScope.launch { settingsManager.setSfxEnabled(it) } },
                             onMusicVolume = { coroutineScope.launch { settingsManager.setMusicVolume(it) } },
@@ -464,6 +503,7 @@ class MainActivity : ComponentActivity() {
                                 currentScreen = AppScreen.MAIN_MENU
                             },
                         )
+                    }
                     }
                 }
             }

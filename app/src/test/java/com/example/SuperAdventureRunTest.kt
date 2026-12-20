@@ -119,4 +119,51 @@ class SuperAdventureRunTest {
         repeat(40) { engine.update(0.016f) }
         assertEquals(0f, engine.heroVx, 0.1f)
     }
+
+    @Test
+    fun rewardedAdPreventsDuplicateClaimsAndHonorsConsentGate() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val manager = com.example.ads.AdManager(context)
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+
+        // Consent not granted yet -> never requests or rewards
+        var earned = false
+        var unavailableMsg: String? = null
+        manager.showRewarded(
+            activity = activity,
+            rewardKey = "bonus_1_1",
+            onRewardEarned = { earned = true },
+            onUnavailable = { unavailableMsg = it },
+        )
+        assertFalse(earned)
+        assertNotNull(unavailableMsg)
+        assertFalse(manager.isRewardedReady())
+
+        // Duplicate reward key deduplication
+        assertTrue(manager.claimRewardKeyIfAbsent("bonus_1_1"))
+        assertFalse(manager.claimRewardKeyIfAbsent("bonus_1_1"))
+        assertTrue(manager.hasClaimedReward("bonus_1_1"))
+
+        earned = false
+        unavailableMsg = null
+        manager.showRewarded(
+            activity = activity,
+            rewardKey = "bonus_1_1",
+            onRewardEarned = { earned = true },
+            onUnavailable = { unavailableMsg = it },
+        )
+        assertFalse(earned)
+        assertEquals("This reward has already been claimed.", unavailableMsg)
+
+        manager.resetRewardClaim("bonus_1_1")
+        assertFalse(manager.hasClaimedReward("bonus_1_1"))
+    }
+
+    @Test
+    fun consentManagerIsOfflineSafe() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val consent = com.example.ads.ConsentManager(context)
+        assertNotNull(consent.consentStatusLabel.value)
+        assertFalse(consent.privacyOptionsRequired.value)
+    }
 }

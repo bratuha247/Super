@@ -61,9 +61,16 @@ import com.example.ui.theme.KingdomNight
 import com.example.ui.theme.SoftWhite
 import com.example.ui.theme.TreasureGold
 import com.example.ui.theme.TreasureGoldDark
+import android.util.Log
+import androidx.compose.runtime.compositionLocalOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
+import com.google.android.gms.ads.LoadAdError
 import kotlinx.coroutines.delay
 
 @Composable
@@ -257,25 +264,51 @@ fun HeroPreviewCanvas(
 }
 
 /**
- * Google AdMob Anchored Adaptive Banner using official TEST unit IDs when TEST_MODE = true.
- * Never placed over active gameplay; cleans up AdView on disposal.
+ * Tracks whether Google UMP consent allows requesting AdMob ads in the current session.
+ */
+val LocalAdsAllowed = compositionLocalOf { false }
+
+/**
+ * Google AdMob Banner using official TEST unit IDs when TEST_MODE = true.
+ * Gated on network availability and Google UMP consent; never placed over active gameplay;
+ * pauses, resumes, and destroys cleanly with the Compose/Android lifecycle.
  */
 @Composable
 fun AdMobBannerBar(
     isOnline: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    if (!isOnline) return
+    val adsAllowed = LocalAdsAllowed.current
+    if (!isOnline || !adsAllowed) return
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val adView = remember(context) {
         AdView(context).apply {
             setAdSize(AdSize.BANNER)
             adUnitId = AdConfig.bannerAdUnitId
+            adListener = object : AdListener() {
+                override fun onAdLoaded() {
+                    Log.d("AdMobBannerBar", "Test banner loaded.")
+                }
+
+                override fun onAdFailedToLoad(error: LoadAdError) {
+                    Log.w("AdMobBannerBar", "Banner failed to load (${error.code}): ${error.message}")
+                }
+            }
             loadAd(AdRequest.Builder().build())
         }
     }
-    DisposableEffect(adView) {
+    DisposableEffect(lifecycleOwner, adView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> adView.resume()
+                Lifecycle.Event.ON_PAUSE -> adView.pause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             adView.destroy()
         }
     }

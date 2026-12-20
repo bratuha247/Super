@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -263,6 +264,9 @@ fun StatisticsScreen(
 fun SettingsScreen(
     coins: Int,
     settings: GameSettings,
+    consentStatusLabel: String = "Pending",
+    privacyOptionsRequired: Boolean = false,
+    onOpenPrivacyOptions: () -> Unit = {},
     onMusicToggle: (Boolean) -> Unit,
     onSfxToggle: (Boolean) -> Unit,
     onMusicVolume: (Float) -> Unit,
@@ -342,19 +346,31 @@ fun SettingsScreen(
                         Text("Haptics", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                         Switch(checked = settings.hapticsEnabled, onCheckedChange = onHapticsToggle)
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "AdMob Test Mode Active\nOfficial Google test unit IDs are enabled safely.",
+                        text = "AdMob Test Mode Active\nConsent: $consentStatusLabel",
                         style = MaterialTheme.typography.bodyMedium,
                         color = SoftWhite.copy(alpha = 0.78f),
                     )
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(8.dp))
+                    CartoonButton(
+                        text = if (privacyOptionsRequired) "MANAGE AD CONSENT" else "PRIVACY & ADS INFO",
+                        icon = Icons.Filled.PrivacyTip,
+                        topColor = AdventureBlue,
+                        bottomColor = Color(0xFF1A4FA3),
+                        onClick = onOpenPrivacyOptions,
+                        testTag = "privacy_options_button",
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
                     CartoonButton(
                         text = "RESET PROGRESS",
                         topColor = DangerRed,
                         bottomColor = Color(0xFF9C1B1B),
                         onClick = { showResetConfirm = true },
                         modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }
             }
