@@ -530,6 +530,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (::adManager.isInitialized) adManager.release()
         if (::audioManager.isInitialized) audioManager.release()
         super.onDestroy()
     }

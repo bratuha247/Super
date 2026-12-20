@@ -363,7 +363,7 @@ fun MainMenuScreen(
                 )
             }
 
-            // Bottom anchored AdMob test banner outside interactive controls
+            // Bottom anchored AdMob banner outside interactive controls
             AdMobBannerBar(isOnline = isOnline)
         }
     }

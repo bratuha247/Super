@@ -269,7 +269,7 @@ fun HeroPreviewCanvas(
 val LocalAdsAllowed = compositionLocalOf { false }
 
 /**
- * Google AdMob Banner using official TEST unit IDs when TEST_MODE = true.
+ * Google AdMob Banner using the configured production unit ID.
  * Gated on network availability and Google UMP consent; never placed over active gameplay;
  * pauses, resumes, and destroys cleanly with the Compose/Android lifecycle.
  */
@@ -288,7 +288,7 @@ fun AdMobBannerBar(
             adUnitId = AdConfig.bannerAdUnitId
             adListener = object : AdListener() {
                 override fun onAdLoaded() {
-                    Log.d("AdMobBannerBar", "Test banner loaded.")
+                    Log.d("AdMobBannerBar", "Banner ad loaded.")
                 }
 
                 override fun onAdFailedToLoad(error: LoadAdError) {

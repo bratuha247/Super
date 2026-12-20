@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdRequest
@@ -19,27 +21,63 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 private const val TAG = "AdManager"
+private const val MAX_RETRY_ATTEMPTS = 3
+private const val BASE_RETRY_DELAY_MS = 15_000L
 
 class AdManager(private val context: Context) {
-    private var initialized = false
-    private var initializing = false
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var released = false
+
+    @Volatile
     private var adsAllowed = false
+
     private var interstitialAd: InterstitialAd? = null
     private var rewardedAd: RewardedAd? = null
     private var loadingInterstitial = false
     private var loadingRewarded = false
+    private var showingInterstitial = false
     private var showingRewarded = false
+    private var interstitialRetryAttempts = 0
+    private var rewardedRetryAttempts = 0
     private var lastInterstitialShownMs = 0L
     private val claimedRewardKeys = mutableSetOf<String>()
+
+    private val interstitialRetryRunnable = Runnable {
+        if (!released && adsAllowed && interstitialAd == null && !loadingInterstitial) {
+            preloadInterstitial()
+        }
+    }
+
+    private val rewardedRetryRunnable = Runnable {
+        if (!released && adsAllowed && rewardedAd == null && !loadingRewarded) {
+            preloadRewarded()
+        }
+    }
 
     private val _rewardedReady = MutableStateFlow(false)
     val rewardedReady: StateFlow<Boolean> = _rewardedReady.asStateFlow()
 
+    companion object {
+        private val initLock = Any()
+
+        @Volatile
+        private var sdkInitialized = false
+
+        @Volatile
+        private var sdkInitializing = false
+    }
+
     fun setAdsAllowed(allowed: Boolean) {
+        if (released) return
         adsAllowed = allowed
         if (allowed) {
             initialize()
         } else {
+            mainHandler.removeCallbacks(interstitialRetryRunnable)
+            mainHandler.removeCallbacks(rewardedRetryRunnable)
             interstitialAd = null
             rewardedAd = null
             _rewardedReady.value = false
@@ -48,26 +86,60 @@ class AdManager(private val context: Context) {
 
     fun canRequestAds(): Boolean = adsAllowed
 
+    /**
+     * Guarantees MobileAds.initialize(...) is invoked at most once per app process.
+     * Preloads both Interstitial and Rewarded production ads once initialized.
+     */
     fun initialize() {
-        if (!adsAllowed || initialized || initializing) return
-        initializing = true
+        if (released || !adsAllowed) return
+        val shouldInit = synchronized(initLock) {
+            when {
+                sdkInitialized -> {
+                    preloadInterstitial()
+                    preloadRewarded()
+                    false
+                }
+                sdkInitializing -> false
+                else -> {
+                    sdkInitializing = true
+                    true
+                }
+            }
+        }
+        if (!shouldInit) return
+
         try {
-            MobileAds.initialize(context.applicationContext) {
-                initializing = false
-                initialized = true
-                Log.d(TAG, "Google Mobile Ads SDK initialized (TEST_MODE=${AdConfig.TEST_MODE}).")
-                preloadInterstitial()
-                preloadRewarded()
+            MobileAds.initialize(appContext) {
+                synchronized(initLock) {
+                    sdkInitializing = false
+                    sdkInitialized = true
+                }
+                Log.d(TAG, "Google Mobile Ads SDK initialized.")
+                if (!released && adsAllowed) {
+                    preloadInterstitial()
+                    preloadRewarded()
+                }
             }
         } catch (e: Exception) {
-            initializing = false
+            synchronized(initLock) {
+                sdkInitializing = false
+            }
             Log.e(TAG, "Failed to initialize Mobile Ads SDK", e)
         }
     }
 
+    fun release() {
+        released = true
+        mainHandler.removeCallbacks(interstitialRetryRunnable)
+        mainHandler.removeCallbacks(rewardedRetryRunnable)
+        interstitialAd = null
+        rewardedAd = null
+        _rewardedReady.value = false
+    }
+
     fun isNetworkAvailable(): Boolean {
         return try {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 ?: return false
             val network = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(network) ?: return false
@@ -88,41 +160,55 @@ class AdManager(private val context: Context) {
     }
 
     fun preloadInterstitial() {
-        if (!adsAllowed || loadingInterstitial || interstitialAd != null || !isNetworkAvailable()) return
+        if (released || !adsAllowed || loadingInterstitial || interstitialAd != null || !isNetworkAvailable()) return
+        mainHandler.removeCallbacks(interstitialRetryRunnable)
         loadingInterstitial = true
         InterstitialAd.load(
-            context.applicationContext,
+            appContext,
             AdConfig.interstitialAdUnitId,
             AdRequest.Builder().build(),
             object : InterstitialAdLoadCallback() {
                 override fun onAdLoaded(ad: InterstitialAd) {
                     loadingInterstitial = false
+                    interstitialRetryAttempts = 0
+                    if (released || !adsAllowed) {
+                        interstitialAd = null
+                        return
+                    }
                     interstitialAd = ad
-                    Log.d(TAG, "Test interstitial loaded.")
+                    Log.d(TAG, "Interstitial ad loaded.")
                 }
 
                 override fun onAdFailedToLoad(error: LoadAdError) {
                     loadingInterstitial = false
                     interstitialAd = null
                     Log.w(TAG, "Interstitial load failed (${error.code}): ${error.message}")
+                    scheduleInterstitialRetry()
                 }
             },
         )
     }
 
     fun preloadRewarded() {
-        if (!adsAllowed || loadingRewarded || rewardedAd != null || !isNetworkAvailable()) return
+        if (released || !adsAllowed || loadingRewarded || rewardedAd != null || !isNetworkAvailable()) return
+        mainHandler.removeCallbacks(rewardedRetryRunnable)
         loadingRewarded = true
         RewardedAd.load(
-            context.applicationContext,
+            appContext,
             AdConfig.rewardedAdUnitId,
             AdRequest.Builder().build(),
             object : RewardedAdLoadCallback() {
                 override fun onAdLoaded(ad: RewardedAd) {
                     loadingRewarded = false
+                    rewardedRetryAttempts = 0
+                    if (released || !adsAllowed) {
+                        rewardedAd = null
+                        _rewardedReady.value = false
+                        return
+                    }
                     rewardedAd = ad
                     _rewardedReady.value = true
-                    Log.d(TAG, "Test rewarded ad loaded.")
+                    Log.d(TAG, "Rewarded ad loaded.")
                 }
 
                 override fun onAdFailedToLoad(error: LoadAdError) {
@@ -130,9 +216,26 @@ class AdManager(private val context: Context) {
                     rewardedAd = null
                     _rewardedReady.value = false
                     Log.w(TAG, "Rewarded load failed (${error.code}): ${error.message}")
+                    scheduleRewardedRetry()
                 }
             },
         )
+    }
+
+    private fun scheduleInterstitialRetry() {
+        if (released || !adsAllowed || interstitialRetryAttempts >= MAX_RETRY_ATTEMPTS) return
+        val delayMs = BASE_RETRY_DELAY_MS * (1L shl interstitialRetryAttempts)
+        interstitialRetryAttempts += 1
+        mainHandler.removeCallbacks(interstitialRetryRunnable)
+        mainHandler.postDelayed(interstitialRetryRunnable, delayMs)
+    }
+
+    private fun scheduleRewardedRetry() {
+        if (released || !adsAllowed || rewardedRetryAttempts >= MAX_RETRY_ATTEMPTS) return
+        val delayMs = BASE_RETRY_DELAY_MS * (1L shl rewardedRetryAttempts)
+        rewardedRetryAttempts += 1
+        mainHandler.removeCallbacks(rewardedRetryRunnable)
+        mainHandler.postDelayed(rewardedRetryRunnable, delayMs)
     }
 
     fun maybeShowInterstitial(
@@ -141,7 +244,7 @@ class AdManager(private val context: Context) {
         isBossLevel: Boolean,
         onShownOrSkipped: (Boolean) -> Unit,
     ) {
-        if (!adsAllowed) {
+        if (released || !adsAllowed || showingInterstitial || showingRewarded) {
             onShownOrSkipped(false)
             return
         }
@@ -155,27 +258,39 @@ class AdManager(private val context: Context) {
             return
         }
 
+        showingInterstitial = true
         ad.fullScreenContentCallback = object : FullScreenContentCallback() {
             override fun onAdDismissedFullScreenContent() {
+                showingInterstitial = false
                 interstitialAd = null
                 preloadInterstitial()
                 onShownOrSkipped(true)
             }
 
             override fun onAdFailedToShowFullScreenContent(error: AdError) {
+                showingInterstitial = false
                 interstitialAd = null
+                Log.w(TAG, "Interstitial show failed (${error.code}): ${error.message}")
                 preloadInterstitial()
                 onShownOrSkipped(false)
             }
         }
         lastInterstitialShownMs = now
-        ad.show(activity)
+        try {
+            ad.show(activity)
+        } catch (e: Exception) {
+            showingInterstitial = false
+            interstitialAd = null
+            Log.e(TAG, "Failed to show interstitial ad", e)
+            preloadInterstitial()
+            onShownOrSkipped(false)
+        }
     }
 
     /**
      * Strictly grants the reward AT MOST ONCE and ONLY inside Google Mobile Ads'
      * OnUserEarnedRewardListener. Prevents duplicate claims using [rewardKey]
-     * and blocks re-entrant calls while a rewarded ad is already showing.
+     * and blocks re-entrant calls while a full-screen ad is already showing.
      */
     fun showRewarded(
         activity: Activity,
@@ -188,11 +303,11 @@ class AdManager(private val context: Context) {
             onUnavailable("This reward has already been claimed.")
             return
         }
-        if (showingRewarded) {
+        if (showingRewarded || showingInterstitial) {
             onUnavailable("A video ad is already open.")
             return
         }
-        if (!adsAllowed) {
+        if (released || !adsAllowed) {
             onUnavailable("Ad consent is required before playing video ads. Check Settings > Privacy.")
             return
         }
@@ -202,6 +317,7 @@ class AdManager(private val context: Context) {
         }
         val ad = rewardedAd
         if (ad == null) {
+            rewardedRetryAttempts = 0
             preloadRewarded()
             onUnavailable("Video ad is still loading. Please try again shortly.")
             return
@@ -224,6 +340,7 @@ class AdManager(private val context: Context) {
                 showingRewarded = false
                 rewardedAd = null
                 _rewardedReady.value = false
+                Log.w(TAG, "Rewarded show failed (${error.code}): ${error.message}")
                 preloadRewarded()
                 onUnavailable("Video ad could not be displayed right now.")
             }
@@ -245,6 +362,7 @@ class AdManager(private val context: Context) {
             rewardedAd = null
             _rewardedReady.value = false
             Log.e(TAG, "Failed to show rewarded ad", e)
+            preloadRewarded()
             onUnavailable("Video ad could not be displayed right now.")
         }
     }
@@ -253,5 +371,5 @@ class AdManager(private val context: Context) {
         claimedRewardKeys.add(rewardKey)
     }
 
-    fun isRewardedReady(): Boolean = adsAllowed && rewardedAd != null && isNetworkAvailable()
+    fun isRewardedReady(): Boolean = !released && adsAllowed && rewardedAd != null && isNetworkAvailable()
 }

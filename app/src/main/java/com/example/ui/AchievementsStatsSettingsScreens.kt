@@ -348,7 +348,7 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "AdMob Test Mode Active\nConsent: $consentStatusLabel",
+                        text = "Ads & Privacy\nConsent: $consentStatusLabel",
                         style = MaterialTheme.typography.bodyMedium,
                         color = SoftWhite.copy(alpha = 0.78f),
                     )
