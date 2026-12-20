@@ -47,6 +47,7 @@ import com.example.ui.CharacterSelectionScreen
 import com.example.ui.GameplayScreen
 import com.example.ui.LevelSelectionScreen
 import com.example.ui.LocalAdsAllowed
+import com.example.ui.LocalAdsReady
 import com.example.ui.MainMenuScreen
 import com.example.ui.SettingsScreen
 import com.example.ui.ShopScreen
@@ -141,6 +142,8 @@ class MainActivity : ComponentActivity() {
                     val achievements by saveManager.achievements.collectAsStateWithLifecycle(initialValue = emptyList())
                     val settings by settingsManager.settings.collectAsStateWithLifecycle(initialValue = GameSettings())
                     val canRequestAds by consentManager.canRequestAds.collectAsStateWithLifecycle()
+                    val sdkReady by adManager.sdkReady.collectAsStateWithLifecycle()
+                    val isOnline by adManager.isOnline.collectAsStateWithLifecycle()
                     val privacyOptionsRequired by consentManager.privacyOptionsRequired.collectAsStateWithLifecycle()
                     val consentStatusLabel by consentManager.consentStatusLabel.collectAsStateWithLifecycle()
                     val hud by gameEngine.hudState.collectAsStateWithLifecycle()
@@ -161,7 +164,6 @@ class MainActivity : ComponentActivity() {
                     val selectedSkin = remember(profile.selectedSkinId) { SkinCatalog.byId(profile.selectedSkinId) }
                     val todayEpoch = System.currentTimeMillis() / 86_400_000L
                     val dailyAvailable = profile.lastDailyClaimEpochDay < todayEpoch
-                    val isOnline = remember(currentScreen) { adManager.isNetworkAvailable() }
 
                     LaunchedEffect(settings) {
                         audioManager.updateSettings(settings)
@@ -197,7 +199,10 @@ class MainActivity : ComponentActivity() {
                         currentScreen = AppScreen.GAMEPLAY
                     }
 
-                    CompositionLocalProvider(LocalAdsAllowed provides canRequestAds) {
+                    CompositionLocalProvider(
+                        LocalAdsAllowed provides canRequestAds,
+                        LocalAdsReady provides sdkReady,
+                    ) {
                     when (currentScreen) {
                         AppScreen.SPLASH -> SplashScreen(
                             onFinished = {

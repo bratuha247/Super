@@ -61,7 +61,12 @@ import com.example.ui.theme.KingdomNight
 import com.example.ui.theme.SoftWhite
 import com.example.ui.theme.TreasureGold
 import com.example.ui.theme.TreasureGoldDark
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.compositionLocalOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -269,9 +274,27 @@ fun HeroPreviewCanvas(
 val LocalAdsAllowed = compositionLocalOf { false }
 
 /**
- * Google AdMob Banner using the configured production unit ID.
- * Gated on network availability and Google UMP consent; never placed over active gameplay;
- * pauses, resumes, and destroys cleanly with the Compose/Android lifecycle.
+ * Tracks whether MobileAds.initialize() has completed so AdView.loadAd() never races SDK init.
+ */
+val LocalAdsReady = compositionLocalOf { false }
+
+private const val BANNER_TAG = "AdMobBannerBar"
+private const val BANNER_MAX_RETRIES = 3
+private const val BANNER_BASE_RETRY_DELAY_MS = 15_000L
+
+private fun adErrorCodeName(code: Int): String = when (code) {
+    AdRequest.ERROR_CODE_INTERNAL_ERROR -> "ERROR_CODE_INTERNAL_ERROR"
+    AdRequest.ERROR_CODE_INVALID_REQUEST -> "ERROR_CODE_INVALID_REQUEST"
+    AdRequest.ERROR_CODE_NETWORK_ERROR -> "ERROR_CODE_NETWORK_ERROR"
+    AdRequest.ERROR_CODE_NO_FILL -> "ERROR_CODE_NO_FILL"
+    else -> "ERROR_CODE_$code"
+}
+
+/**
+ * Google AdMob Banner using the variant's Banner Ad Unit ID.
+ * Waits for network availability, UMP consent, and MobileAds.initialize() completion;
+ * defers initial loadAd() until attached to the window; logs all AdListener callbacks
+ * including NO_FILL and retries transient failures with bounded exponential backoff.
  */
 @Composable
 fun AdMobBannerBar(
@@ -279,49 +302,139 @@ fun AdMobBannerBar(
     modifier: Modifier = Modifier,
 ) {
     val adsAllowed = LocalAdsAllowed.current
-    if (!isOnline || !adsAllowed) return
+    val adsReady = LocalAdsReady.current
+    if (!isOnline || !adsAllowed || !adsReady) {
+        LaunchedEffect(isOnline, adsAllowed, adsReady) {
+            Log.d(
+                BANNER_TAG,
+                "Banner waiting: isOnline=$isOnline, adsAllowed=$adsAllowed, sdkReady=$adsReady"
+            )
+        }
+        return
+    }
+
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val adView = remember(context) {
         AdView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            visibility = View.VISIBLE
             setAdSize(AdSize.BANNER)
             adUnitId = AdConfig.bannerAdUnitId
-            adListener = object : AdListener() {
-                override fun onAdLoaded() {
-                    Log.d("AdMobBannerBar", "Banner ad loaded.")
-                }
-
-                override fun onAdFailedToLoad(error: LoadAdError) {
-                    Log.w("AdMobBannerBar", "Banner failed to load (${error.code}): ${error.message}")
-                }
-            }
-            loadAd(AdRequest.Builder().build())
         }
     }
+
     DisposableEffect(lifecycleOwner, adView) {
+        val retryHandler = Handler(Looper.getMainLooper())
+        var disposed = false
+        var retryAttempts = 0
+        var isLoaded = false
+        var isLoading = false
+
+        lateinit var retryRunnable: Runnable
+        retryRunnable = Runnable {
+            if (!disposed && !isLoaded && !isLoading) {
+                isLoading = true
+                Log.d(BANNER_TAG, "Retrying banner load (attempt ${retryAttempts}/${BANNER_MAX_RETRIES}) unit=${AdConfig.bannerAdUnitId}")
+                adView.loadAd(AdRequest.Builder().build())
+            }
+        }
+
+        adView.adListener = object : AdListener() {
+            override fun onAdLoaded() {
+                isLoading = false
+                isLoaded = true
+                retryAttempts = 0
+                retryHandler.removeCallbacks(retryRunnable)
+                adView.visibility = View.VISIBLE
+                Log.d(BANNER_TAG, "Banner ad loaded successfully (unit=${AdConfig.bannerAdUnitId}).")
+            }
+
+            override fun onAdFailedToLoad(error: LoadAdError) {
+                isLoading = false
+                isLoaded = false
+                val codeName = adErrorCodeName(error.code)
+                val responseId = error.responseInfo?.responseId ?: "none"
+                Log.e(
+                    BANNER_TAG,
+                    "Banner failed to load: code=${error.code} ($codeName), domain=${error.domain}, message=${error.message}, responseId=$responseId"
+                )
+                if (error.code == AdRequest.ERROR_CODE_NO_FILL) {
+                    Log.w(BANNER_TAG, "Banner received NO_FILL for unit=${AdConfig.bannerAdUnitId}. Verify ad unit status/fill in AdMob Console.")
+                }
+                if (!disposed &&
+                    retryAttempts < BANNER_MAX_RETRIES &&
+                    error.code != AdRequest.ERROR_CODE_INVALID_REQUEST
+                ) {
+                    val delayMs = BANNER_BASE_RETRY_DELAY_MS * (1L shl retryAttempts)
+                    retryAttempts += 1
+                    retryHandler.removeCallbacks(retryRunnable)
+                    retryHandler.postDelayed(retryRunnable, delayMs)
+                }
+            }
+
+            override fun onAdImpression() {
+                Log.d(BANNER_TAG, "Banner ad impression recorded (unit=${AdConfig.bannerAdUnitId}).")
+            }
+
+            override fun onAdOpened() {
+                Log.d(BANNER_TAG, "Banner ad opened.")
+            }
+
+            override fun onAdClicked() {
+                Log.d(BANNER_TAG, "Banner ad clicked.")
+            }
+        }
+
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> adView.resume()
-                Lifecycle.Event.ON_PAUSE -> adView.pause()
+                Lifecycle.Event.ON_RESUME -> {
+                    adView.resume()
+                    if (!disposed && !isLoaded && !isLoading && adView.isAttachedToWindow && retryAttempts < BANNER_MAX_RETRIES) {
+                        isLoading = true
+                        Log.d(BANNER_TAG, "Resuming banner load (unit=${AdConfig.bannerAdUnitId})")
+                        adView.loadAd(AdRequest.Builder().build())
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    retryHandler.removeCallbacks(retryRunnable)
+                    adView.pause()
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+
+        // Defer initial loadAd() until AdView is attached/laid out
+        adView.post {
+            if (!disposed && !isLoaded && !isLoading) {
+                isLoading = true
+                Log.d(BANNER_TAG, "Requesting banner ad (unit=${AdConfig.bannerAdUnitId}, size=BANNER 320x50)")
+                adView.loadAd(AdRequest.Builder().build())
+            }
+        }
+
         onDispose {
+            disposed = true
+            retryHandler.removeCallbacks(retryRunnable)
             lifecycleOwner.lifecycle.removeObserver(observer)
             adView.destroy()
         }
     }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .heightIn(min = 50.dp)
             .background(KingdomNight.copy(alpha = 0.65f)),
         contentAlignment = Alignment.Center,
     ) {
         AndroidView(
             factory = { adView },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.wrapContentSize(Alignment.Center),
         )
     }
 }

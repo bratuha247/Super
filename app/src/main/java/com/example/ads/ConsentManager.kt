@@ -65,9 +65,13 @@ class ConsentManager(context: Context) {
     }
 
     private fun syncState() {
-        _canRequestAds.value = readCanRequestAds()
-        _privacyOptionsRequired.value = readPrivacyOptionsRequired()
-        _consentStatusLabel.value = readStatusLabel()
+        val allowed = readCanRequestAds()
+        val privacyReq = readPrivacyOptionsRequired()
+        val label = readStatusLabel()
+        _canRequestAds.value = allowed
+        _privacyOptionsRequired.value = privacyReq
+        _consentStatusLabel.value = label
+        Log.d(CONSENT_TAG, "UMP state updated: canRequestAds=$allowed, status='$label', privacyOptionsRequired=$privacyReq")
     }
 
     /**

@@ -3,6 +3,7 @@ package com.example.ads
 import android.app.Activity
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
@@ -60,6 +61,50 @@ class AdManager(private val context: Context) {
     private val _rewardedReady = MutableStateFlow(false)
     val rewardedReady: StateFlow<Boolean> = _rewardedReady.asStateFlow()
 
+    private val _sdkReady = MutableStateFlow(sdkInitialized)
+    val sdkReady: StateFlow<Boolean> = _sdkReady.asStateFlow()
+
+    private val _isOnline = MutableStateFlow(isNetworkAvailable())
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    private val connectivityManager: ConnectivityManager? =
+        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
+    private var networkCallbackRegistered = false
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            _isOnline.value = true
+            if (!released && adsAllowed) {
+                mainHandler.post {
+                    preloadInterstitial()
+                    preloadRewarded()
+                }
+            }
+        }
+
+        override fun onLost(network: Network) {
+            _isOnline.value = isNetworkAvailable()
+        }
+
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            _isOnline.value = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+    }
+
+    init {
+        registerNetworkCallback()
+    }
+
+    private fun registerNetworkCallback() {
+        try {
+            connectivityManager?.registerDefaultNetworkCallback(networkCallback)
+            networkCallbackRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "NetworkCallback registration unavailable: ${e.message}")
+        }
+    }
+
     companion object {
         private val initLock = Any()
 
@@ -95,6 +140,7 @@ class AdManager(private val context: Context) {
         val shouldInit = synchronized(initLock) {
             when {
                 sdkInitialized -> {
+                    _sdkReady.value = true
                     preloadInterstitial()
                     preloadRewarded()
                     false
@@ -109,12 +155,16 @@ class AdManager(private val context: Context) {
         if (!shouldInit) return
 
         try {
-            MobileAds.initialize(appContext) {
+            MobileAds.initialize(appContext) { initStatus ->
                 synchronized(initLock) {
                     sdkInitializing = false
                     sdkInitialized = true
                 }
-                Log.d(TAG, "Google Mobile Ads SDK initialized.")
+                _sdkReady.value = true
+                Log.d(
+                    TAG,
+                    "Google Mobile Ads SDK initialized (adapters=${initStatus.adapterStatusMap.keys.size}, testMode=${AdConfig.TEST_MODE})."
+                )
                 if (!released && adsAllowed) {
                     preloadInterstitial()
                     preloadRewarded()
@@ -132,6 +182,13 @@ class AdManager(private val context: Context) {
         released = true
         mainHandler.removeCallbacks(interstitialRetryRunnable)
         mainHandler.removeCallbacks(rewardedRetryRunnable)
+        if (networkCallbackRegistered) {
+            try {
+                connectivityManager?.unregisterNetworkCallback(networkCallback)
+            } catch (_: Exception) {
+            }
+            networkCallbackRegistered = false
+        }
         interstitialAd = null
         rewardedAd = null
         _rewardedReady.value = false
